@@ -1,4 +1,4 @@
-import { rankFlowers } from './rank-flowers.js?v=2';
+import { rankFlowers } from './rank-flowers.js?v=3';
 import { env, InferenceSession, Tensor } from './ort.wasm.min.mjs';
 
 env.wasm.numThreads = 1;
@@ -48,7 +48,7 @@ let queue = Promise.resolve();
 self.onmessage = ({ data }) => {
   queue = queue.then(async () => {
     try {
-      self.postMessage({ id: data.id, matches: await match(data.rgba) });
+      self.postMessage({ id: data.id, result: await match(data.rgba) });
     } catch {
       self.postMessage({ id: data.id, error: 'Photo matching is unavailable. Try another photo later.' });
     }

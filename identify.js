@@ -16,7 +16,7 @@ function resetWorker(error) {
 
 function getWorker() {
   if (worker) return worker;
-  worker = new Worker(new URL('./model/matcher.js?v=3', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./model/matcher.js?v=4', import.meta.url), { type: 'module' });
   worker.onerror = () => resetWorker(new Error('Photo matching could not start.'));
   worker.onmessage = ({ data }) => {
     const request = pending.get(data.id);
@@ -24,12 +24,16 @@ function getWorker() {
     clearTimeout(request.timer);
     pending.delete(data.id);
     if (data.error) request.reject(new Error(data.error));
-    else request.resolve(data.matches);
+    else request.resolve(data.result);
   };
   return worker;
 }
 
 export async function identify(photoDataUrl) {
+  return (await identifyResult(photoDataUrl)).matches;
+}
+
+export async function identifyResult(photoDataUrl) {
   const image = new Image();
   image.src = photoDataUrl;
   await image.decode();

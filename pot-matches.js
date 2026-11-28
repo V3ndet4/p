@@ -46,12 +46,26 @@ function showComparison(root,ids){
   label.textContent=pair ? "Add the requested view of this plant" : "Add a close-up";
   panel.innerHTML=pair ? `<div class="callout"><strong>Compare ${plantNames[pair.ids[0]][0]} and ${plantNames[pair.ids[1]][0]}</strong><p>${pair.clue}</p><p>${pair.photo}</p><small>Plant Toolbox · ${pair.sources.map((slug,i)=>`<a href="https://plants.ces.ncsu.edu/plants/${slug}/" target="_blank" rel="noopener noreferrer">${plantNames[pair.ids[i]][0]}</a>`).join(" · ")}</small></div>` : "";
 }
-export function mountPreview(form,picture,localKeys,resize){
+export function mountPreview(form,picture,localKeys,resize,strong=false){
   const root=form.querySelector("#add-profile");
   const rows=localKeys.filter(k=>plantNames[k]).map(localMatch);
-  const state={rows,selected:form.id==="add-form" ? [] : rows.length===1?[0]:[]};form.previewState=state;
+  const state={rows,selected:rows.length===1 && (strong || form.id!=="add-form") ? [0] : []};form.previewState=state;
   root.innerHTML=`<div class="match-results"></div><div class="match-comparison"></div><label class="field"><span class="close-label">Add a close-up</span><input type="file" accept="image/*" class="close-up"></label><div class="close-preview" role="status"></div><details class="check-fold"><summary>Optional specialist lookup</summary><p>Send this photo to Pl@ntNet for additional possible matches. Enter your own Pl@ntNet API key for this lookup. The journal does not store it.</p><label class="field">Pl@ntNet API key<input type="password" class="special-key" autocomplete="off" spellcheck="false"></label><button type="button" class="send-photo">Send photo to Pl@ntNet</button><p class="lookup-status" role="status"></p></details><details class="check-fold"><summary>Add a known plant by scientific name</summary><label class="field">Scientific name<input class="known-name" maxlength="100" placeholder="e.g. Sedum adolphii"></label><button type="button" class="add-known">Add to this pot</button></details>`;
-  function draw(){root.querySelector(".match-results").innerHTML=display(state.rows,state.selected);form.dataset.species=savedMembers(form)[0]?.key||"other";}
+  if(strong){
+    const review=document.createElement("details");
+    review.innerHTML="<summary>Review identification</summary>";
+    review.append(...root.childNodes);
+    root.append(review);
+  }
+  function draw(){
+    root.querySelector(".match-results").innerHTML=display(state.rows,state.selected);
+    const members=savedMembers(form);
+    form.dataset.species=members[0]?.key||"other";
+    if(form.id==="add-form"){
+      const names=members.map(m=>m.name).join(" + ");
+      form.querySelector('[type="submit"]').textContent=names ? "Save as "+names : "Save unidentified plant";
+    }
+  }
   function append(m){
     const idx=state.rows.findIndex(row=>row.scientific.toLowerCase()===m.scientific.toLowerCase());
     if(idx>=0)return idx;
@@ -66,10 +80,11 @@ export function mountPreview(form,picture,localKeys,resize){
       info.textContent="Checking the additional photo…";
       try{
         const data=await resize(file);
-        const {identify}=await import("./identify.js?v=3");
+        const {identify}=await import("./identify.js?v=4");
         const ids=await identify(data);
         if(job!==imageJob||!root.isConnected||form.previewState!==state)return;
         picture=data;
+        if(strong){state.selected=[];strong=false;}
         showComparison(root,ids);
         for(const k of ids)if(plantNames[k])append(localMatch(k));
         info.innerHTML=`<img class="preview" src="${data}" alt="Additional close-up"><p>${ids.length?`This view suggests: ${ids.map(id=>plantNames[id][0]).join(", ")}.`:"No clear local match."} Specialist lookup will use this close-up.</p>`;

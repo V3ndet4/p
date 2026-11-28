@@ -1,4 +1,4 @@
-import {mountPreview,examplePreview,savedMembers,potLabel,potGuidance,memberGuide,memberTaxon} from "./pot-matches.js?v=5";
+import {mountPreview,examplePreview,savedMembers,potLabel,potGuidance,memberGuide,memberTaxon} from "./pot-matches.js?v=6";
 import {guides, catalog, day, observedDryingDays, nextCheck, latestWater} from "./guides.js?v=4";
 import {plants, change} from "./storage.js";
 import {heartBar, healthFields, observation} from "./health.js";
@@ -247,11 +247,13 @@ function fail(err) {
 function showAdd(scanning=false) {
   openPot=null; photo=""; photoJob++;
   modal(scanning ? "Plant Scanner" : "Add a plant",`<form id="add-form" data-species="other"><p>Photograph one plant in good light. Include its leaves and any flowers for automatic identification.</p>${photoControls()}
-  <details class="check-fold" id="example-fold"><summary>Preview a two-plant pot</summary><p>Interactive example with two sedums. No photo has been analyzed for this example.</p><div id="example-content"></div></details><div id="photo-preview"></div><div id="check-preview">${heartBar(null)}</div>
+  <div id="photo-preview"></div>
   <div id="matches" class="sub" role="status">Photo identification runs on this device.</div><div id="add-profile"></div>
+  <details id="add-details" class="check-fold"><summary>Edit details</summary>
+  <details class="check-fold" id="example-fold"><summary>Preview a two-plant pot</summary><p>Interactive example with two sedums. No photo has been analyzed for this example.</p><div id="example-content"></div></details><div id="check-preview">${heartBar(null)}</div>
   <details class="check-fold"><summary>Rate visible health (optional)</summary>${healthFields()}</details>
   <label class="field">Pot name <span class="quiet">(optional)</span><input id="nickname" maxlength="70" placeholder="e.g. Kitchen orchid"></label>
-  <label class="field">Growing location<select id="place"><option>Indoors</option><option>Outdoors in a pot</option></select></label>
+  <label class="field">Growing location<select id="place"><option>Location not recorded</option><option>Indoors</option><option>Outdoors in a pot</option></select></label></details>
   <div class="sheet-actions"><button class="primary" type="submit">Save plant</button></div></form>`);
   $("#example-fold").addEventListener("toggle",e=>{if(e.target.open && !$("#example-content").children.length)examplePreview($("#example-content"));});
 }
@@ -292,18 +294,19 @@ body.addEventListener("input",e=>{
 });
 async function matchPhoto(form,photoUrl,job) {
   const message=form.querySelector("#matches");
-  let keys=[];
+  let keys=[], strong=false;
   message.textContent="Identifying your plant on this device…";
   try {
-    const {identify}=await import("./identify.js?v=3");
-    const names=await identify(photoUrl);keys=names;
+    const {identifyResult}=await import("./identify.js?v=4");
+    const result=await identifyResult(photoUrl);
+    const names=result.matches; keys=names; strong=result.strong && form.id==="add-form";
     if(job!==photoJob || !form.isConnected)return;
-    message.textContent=names.length ? "Select the matches you recognize. For a closer identification, add a clear view of a flower or where a leaf meets the stem." : "No clear local match. Try a close-up of a flower or leaf attachment, or use the optional specialist lookup below.";
+    message.textContent=strong ? "Likely match. Save to confirm, or review the identification." : names.length ? "Select the matches you recognize. For a closer identification, add a clear view of a flower or where a leaf meets the stem." : "No clear local match. Try a close-up of a flower or leaf attachment, or use the optional specialist lookup below.";
 
   } catch {
     if(job===photoJob && form.isConnected)message.textContent="Identification is unavailable. You can save this photo and try again later.";
   }
-  if(job===photoJob && form.isConnected)mountPreview(form,photoUrl,keys,resize);
+  if(job===photoJob && form.isConnected)mountPreview(form,photoUrl,keys,resize,strong);
 }
 function addPlantPicker(form,preview,original) {
   preview.insertAdjacentHTML("beforeend",`<details class="plant-picker"><summary>Choose plant</summary>
@@ -353,6 +356,7 @@ body.addEventListener("change",async e=>{
   e.target.value="";
   form.dataset.species="other";delete form.dataset.photoChanged;delete form.previewState;
   photo="";preview.replaceChildren();
+  if(adding)submit.textContent="Save plant";
   if($("#add-profile"))$("#add-profile").replaceChildren();
   if($("#inspected")){$("#inspected").value="";$("#healthy").value="";$("#check-preview").innerHTML=heartBar(null);}
   submit.disabled=true;matches.textContent="Preparing photo…";
@@ -423,7 +427,7 @@ function detail(p) {
   <h3>Care guide</h3>${savedCare(p)}<h3>Plant timeline</h3>${summary ? '<p class="quiet">Past 30 days · '+esc(summary)+'</p>' : ""}<div id="timeline">${historyPage(p)}</div>${button("export","Download timeline",attr,"textbtn")}`);
 }
 function editPot(p) {
-  modal("Edit pot",`<form id="edit-pot-form" data-pot="${p.id}"><label class="field">Pot name<input id="rename" maxlength="70" required value="${esc(p.name)}"></label><label class="field">${p.members?.length ? "Replace pot identification (optional)" : "Plant type"}<select id="reclassify">${[...catalog,["other",guides.other]].map(([key,g])=>`<option value="${key}" ${key===p.species?"selected":""}>${esc(g.name)}</option>`).join("")}</select></label><label class="field">Growing location<select id="relocate">${["Indoors","Outdoors in a pot"].map(place=>`<option ${place===p.location?"selected":""}>${place}</option>`).join("")}</select></label><label class="field">Observed light<select id="exposure">${["","Direct sun","Bright indirect light","Partial shade","Low light"].map(v=>`<option value="${v}" ${v===p.exposure?"selected":""}>${v||"Not recorded"}</option>`).join("")}</select></label><button class="primary">Save changes</button></form>`);
+  modal("Edit pot",`<form id="edit-pot-form" data-pot="${p.id}"><label class="field">Pot name<input id="rename" maxlength="70" required value="${esc(p.name)}"></label><label class="field">${p.members?.length ? "Replace pot identification (optional)" : "Plant type"}<select id="reclassify">${[...catalog,["other",guides.other]].map(([key,g])=>`<option value="${key}" ${key===p.species?"selected":""}>${esc(g.name)}</option>`).join("")}</select></label><label class="field">Growing location<select id="relocate">${["Location not recorded","Indoors","Outdoors in a pot"].map(place=>`<option ${place===p.location?"selected":""}>${place}</option>`).join("")}</select></label><label class="field">Observed light<select id="exposure">${["","Direct sun","Bright indirect light","Partial shade","Low light"].map(v=>`<option value="${v}" ${v===p.exposure?"selected":""}>${v||"Not recorded"}</option>`).join("")}</select></label><button class="primary">Save changes</button></form>`);
 }
 function editEvent(p,e) {
   modal("Watering entry",`<p>${esc(p.name)}</p><form id="amount-form" data-pot="${p.id}" data-event="${e.id}"><label class="field">Watered on<input required type="datetime-local" id="water-time" max="${localMinute(Date.now())}" value="${localMinute(e.at)}"></label><label class="field">Amount in mL (optional)<input type="number" min="0.01" max="1000000" step="0.01" id="amount" value="${e.ml??""}" placeholder="e.g. 250"></label><div class="actions"><button class="primary">Save entry</button>${button("undo","Undo this watering",plantAttr(p)+` data-event="${e.id}"`,"textbtn")}</div></form>`);
@@ -521,7 +525,7 @@ body.addEventListener("submit",async ev=>{
       flash("Problem report saved.");
     } else if(form.id==="add-form"){
       const members=savedMembers(form),species=form.dataset.species || "other",nickname=$("#nickname").value.trim();
-      if(!photo && !nickname){const field=$("#nickname");field.setCustomValidity("Add a photo or give the plant a name.");field.reportValidity();field.setCustomValidity("");return;}
+      if(!photo && !nickname){$("#add-details").open=true;const field=$("#nickname");field.setCustomValidity("Add a photo or give the plant a name.");field.reportValidity();field.setCustomValidity("");return;}
       const health=readCheck();if(health===false)return;
       const created=Date.now();
       const start={at:created,title:"Tracking started",photo,health,note:members.map(m=>m.name+" ("+m.source+")").join(", ")};
