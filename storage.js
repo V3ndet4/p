@@ -49,3 +49,20 @@ export async function importMissingPlants(records){
     tx.onabort=()=>reject(tx.error);
   });
 }
+
+export async function changeGroup(ids,mutate){
+  const db=await opened;
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("pots","readwrite"),store=tx.objectStore("pots");
+    let failure;
+    for(const id of new Set(ids)){
+      const req=store.get(id);
+      req.onsuccess=()=>{
+        try{const updated=mutate(req.result);if(updated)store.put(updated);}
+        catch(err){failure=err;tx.abort();}
+      };
+    }
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(failure||tx.error);
+  });
+}

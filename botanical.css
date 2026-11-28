@@ -169,3 +169,7 @@ header .mark, header nav a[aria-current] { background: var(--pale); color: var(-
 .space-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .space-choices:empty { display: none; }
 .space-choices button { max-width: 100%; overflow-wrap: anywhere; }
+
+.bulk-choice { display: flex; align-items: center; gap: .6rem; padding: .5rem 0; }
+.bulk-choice input { width: auto; margin: 0; }
+#follow-field[hidden] { display: none; }

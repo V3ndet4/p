@@ -52,15 +52,23 @@ export const catalog = Object.entries(guides)
 export const day = 86400000;
 export const latestWater = p => p.events.find(e => e.type === "water");
 export const ordered = p => [...p.events].sort((a,b) => b.at - a.at);
-export function nextCheck(p) {
-  const events = ordered(p);
-  if (!events.length) return p.created;
-  const last = events[0];
-  if (last.type === "ready") return last.at;
-  if (last.type === "damp") return last.at + day;
-  const days = observedDryingDays(p) ?? guides[p.species].days;
-  return last.at + Math.round(days) * day;
+export function checkPlan(p){
+  const last=ordered(p)[0];
+  let at=p.created, reason="First soil check since this plant was added.";
+  if(last?.type==="ready"){
+    at=last.at; reason="Your last soil check was marked ready for water.";
+  }else if(last?.type==="damp"){
+    at=last.at+day; reason="The mix was still damp at your last check.";
+  }else if(last){
+    const learned=observedDryingDays(p);
+    const days=Math.round(learned ?? guides[p.species].days);
+    at=last.at+days*day;
+    reason=learned==null ? "Based on the care guide while this pot builds a history." :
+      `Past checks found this pot ready about ${days} days after watering.`;
+  }
+  return p.deferUntil>at && (!last || last.at<=p.deferredAt) ? {at:p.deferUntil,reason:"You postponed this soil check."} : {at,reason};
 }
+export const nextCheck=p=>checkPlan(p).at;
 
 export function observedDryingDays(p) {
   const reset = Math.max(0,...(p.milestones || []).filter(m=>["Growing location changed","Light exposure changed","Repotted","Identification corrected"].includes(m.title)).map(m=>m.at));

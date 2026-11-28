@@ -9,15 +9,15 @@ const health=v=>object(v) && Number.isInteger(v.total) && Number.isInteger(v.hea
 const strings=(v,keys)=>keys.every(k=>optional(v[k],text));
 function validPlant(p){
   return object(p) && id(p.id) && text(p.name) && Number.isFinite(p.created) &&
-    text(p.species) && Object.hasOwn(guides,p.species) && optional(p.ended,Number.isFinite) &&
+    text(p.species) && Object.hasOwn(guides,p.species) && optional(p.ended,Number.isFinite) && optional(p.deferUntil,Number.isFinite) && optional(p.deferredAt,Number.isFinite) &&
     strings(p,["location","spaceName","exposure"]) && (!p.spaceId || id(p.spaceId)) &&
     optional(p.photo,photo) && optional(p.health,health) && Array.isArray(p.events) &&
     p.events.every(e=>object(e) && id(e.id) && ["water","damp","ready"].includes(e.type) &&
-      Number.isFinite(e.at) && optional(e.ml,Number.isFinite)) &&
+      Number.isFinite(e.at) && optional(e.ml,Number.isFinite) && optional(e.batch,id)) &&
     optional(p.members,ms=>Array.isArray(ms) && ms.every(m=>object(m) && text(m.name) &&
       text(m.scientific) && strings(m,["key","source","taxonId","rank"]))) &&
     optional(p.milestones,ms=>Array.isArray(ms) && ms.every(m=>object(m) && m.type===undefined && text(m.title) &&
-      optional(m.at,Number.isFinite) && optional(m.note,text) && optional(m.photo,photo) && optional(m.health,health)));
+      optional(m.at,Number.isFinite) && optional(m.followAt,Number.isFinite) && optional(m.followId,id) && optional(m.reviewed,x=>typeof x==="boolean") && optional(m.note,text) && optional(m.photo,photo) && optional(m.health,health)));
 }
 function validSpace(s){
   return object(s) && id(s.id) && text(s.name) && text(s.location) && text(s.exposure);

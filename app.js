@@ -1,7 +1,7 @@
 import {mountPreview,examplePreview,savedMembers,potLabel,potGuidance,memberGuide,memberTaxon} from "./pot-matches.js?v=6";
-import {guides, catalog, day, observedDryingDays, nextCheck, latestWater} from "./guides.js?v=4";
-import {plants, change, importMissingPlants} from "./storage.js?v=2";
-import {readBackup} from "./backup.js";
+import {guides, catalog, day, observedDryingDays, checkPlan, nextCheck, latestWater} from "./guides.js?v=5";
+import {plants, change, changeGroup, importMissingPlants} from "./storage.js?v=3";
+import {readBackup} from "./backup.js?v=2";
 import {heartBar, healthFields, observation} from "./health.js";
 import {milestones, timeline} from "./history.js";
 
@@ -64,9 +64,53 @@ function overviewTask(p,inRound=false) {
   const attr = plantAttr(p), last = p.events[0], guide = potGuidance(p);
   const ready = last?.type === "ready" && dayStart(last.at) === dayStart(Date.now());
   const actions = ready ? button("water","Watered",attr,"primary")
-    : button("damp","Still damp",attr) + button("ready","Ready for water",attr);
+    : button("damp","Still damp",attr) + button("ready","Ready for water",attr) + button("water","I already watered",attr);
   const skip=inRound ? button("round-skip","Skip",attr,"textbtn") : "";
-  return `<article class="card">${inRound ? icon(p) : ""}<h2 ${inRound?'id="round-plant" tabindex="-1"':""}>${esc(p.name)}</h2>${p.spaceName ? `<p class="quiet">${esc(p.spaceName)}</p>` : ""}<strong>${ready ? "Ready for water" : "Check the mix today"}</strong><p>${esc(ready ? guide.water : guide.test)}</p><div class="actions">${actions}${skip}</div></article>`;
+  return `<article class="card">${inRound ? icon(p) : ""}<h2 ${inRound?'id="round-plant" tabindex="-1"':""}>${esc(p.name)}</h2>${p.spaceName ? `<p class="quiet">${esc(p.spaceName)}</p>` : ""}<strong>${ready ? "Ready for water" : "Check the mix today"}</strong><p class="quiet">${esc(checkPlan(p).reason)}</p><p>${esc(ready ? guide.water : guide.test)}</p><div class="actions">${actions}${button("tomorrow","Tomorrow",attr,"textbtn")}${skip}</div></article>`;
+}
+function todayCards(tasks){
+  const groups=new Map();
+  for(const p of tasks){
+    const space=p.spaceName||"No growing space";
+    if(!groups.has(space))groups.set(space,[]);
+    groups.get(space).push(p);
+  }
+  return [...groups].map(([space,items])=>`<section aria-label="${esc(space)}"><h3>${esc(space)}</h3><div class="grid">${items.map(p=>overviewTask(p)).join("")}</div></section>`).join("");
+}
+function calendarDay(offset){
+  const d=new Date(); d.setHours(0,0,0,0);d.setDate(d.getDate()+offset);return d.getTime();
+}
+const followLabel=title=>title==="Repotted"?"Check whether it needs repotting":"Review feeding needs";
+function weekPlan(){
+  const today=calendarDay(0),end=calendarDay(7),items=[];
+  for(const p of pots.filter(p=>!p.ended)){
+    const plan=checkPlan(p);
+    if(dayStart(plan.at)>today && plan.at<end)items.push({p,at:plan.at});
+    for(const m of milestones(p)){
+      if(m.followAt && !m.reviewed && m.followAt<end)items.push({p,at:Math.max(today,m.followAt),m});
+    }
+  }
+  const space=p=>p.spaceName||"No growing space";
+  items.sort((a,b)=>dayStart(a.at)-dayStart(b.at)||space(a.p).localeCompare(space(b.p))||a.p.name.localeCompare(b.p.name));
+  let html="",previousDay,previousSpace;
+  for(const {p,at,m} of items){
+    const d=dayStart(at),group=space(p);
+    if(d!==previousDay){html+=`<h3>${d===today?"Today":date(at)}</h3>`;previousDay=d;previousSpace=null;}
+    if(group!==previousSpace){html+=`<h4>${esc(group)}</h4>`;previousSpace=group;}
+    html+=`<article class="panel"><strong>${esc(p.name)}</strong><p>${m?followLabel(m.title):"Check soil"}</p>${m?
+      button("review-follow","Mark reviewed",plantAttr(p)+` data-follow="${esc(m.followId)}"`):
+      `<p class="quiet">${esc(checkPlan(p).reason)}</p>${button("water","I already watered",plantAttr(p))}`}</article>`;
+  }
+  return `<section><h2>Upcoming</h2><p class="quiet">Today and the next six days</p>${html||"<p>No upcoming checks or follow-ups.</p>"}</section>`;
+}
+function bulkPicker(){
+  const active=pots.filter(p=>!p.ended);
+  const spaces=new Map(active.map(p=>[p.spaceId||"",p.spaceName||"No growing space"]));
+  modal("Water several plants",`<label>Growing space<select id="bulk-space">${[...spaces].map(([key,name])=>`<option value="${esc(key)}">${esc(name)}</option>`).join("")}</select></label><div id="bulk-list"></div>${button("bulk-log","Log watering","","primary")}`);
+  const list=$("#bulk-list"),submit=body.querySelector('[data-action="bulk-log"]');
+  function count(){const n=list.querySelectorAll(":checked").length;submit.disabled=!n;submit.textContent=`Log watering for ${n} ${n===1?"plant":"plants"}`;}
+  function draw(){list.innerHTML=active.filter(p=>(p.spaceId||"")===$("#bulk-space").value).map(p=>`<label class="bulk-choice"><input type="checkbox" value="${esc(p.id)}"> ${esc(p.name)}</label>`).join("");count();}
+  $("#bulk-space").onchange=draw;list.onchange=count;draw();
 }
 function startRound(){
   const queue=pots.filter(dueToday).sort((a,b)=>
@@ -84,7 +128,7 @@ function renderRound(tasks){
   const skipped=round.ids.filter(key=>due.has(key) && round.skipped.has(key)).length;
   main.innerHTML=`<section id="care-round" aria-label="Care round"><h1 class="page-title">${heading}</h1>
     ${p ? `<p class="quiet">Plant ${round.ids.length-remaining.length+1} of ${round.ids.length}</p>${overviewTask(p,true)}`
-      : `<p role="status">${skipped ? skipped+" skipped and still due." : "All plants in this round have been checked."}</p>`}
+      : `<p role="status">${skipped ? skipped+" skipped and still due." : "No more plants due in this round."}</p>`}
     ${button("round-end",p?"End round":"Back to Overview","","textbtn")}</section>`;
 }
 function guideText(g) {
@@ -233,7 +277,8 @@ function render() {
     const tasks = pots.filter(dueToday).sort((a,b)=>nextCheck(a)-nextCheck(b));
     if(round){renderRound(tasks);return;}
     main.innerHTML = `<h1 class="page-title">Overview</h1><div class="sectionhead"><h2>Today’s care</h2>${button("scan","Scan a plant","","primary")}</div>
-      ${tasks.length ? `${button("round-start","Start round","","primary")}<section class="grid">${tasks.map(overviewTask).join("")}</section>` : `<p class="empty">${pots.length ? "No care tasks due today." : "Add your first plant to see its care tasks here."}</p>`}`;
+      ${tasks.length ? `${button("round-start","Start round","","primary")}${todayCards(tasks)}` : `<p class="empty">${pots.length ? "No soil checks due today." : "Add your first plant to see its care tasks here."}</p>`}
+      ${pots.some(p=>!p.ended)?button("bulk-open","Water several plants"):""}${weekPlan()}`;
   } else if (page === "scanner") {
     main.innerHTML=`<section class="scanner-panel"><div><h1>Plant Scanner</h1><p>Photograph one plant in even light. Include its leaves and any flowers.</p>
       <div class="actions">${button("scan-camera","Take photo","","primary")}${button("scan-file","Choose photo")}</div></div>
@@ -485,9 +530,11 @@ body.addEventListener("change",async e=>{
 function journalUpdate(p, retry=false) {
   openPot=p.id;photo="";const job=++photoJob;
   modal("Add a journal update",`<form id="update-form" data-pot="${p.id}" data-species="other"><p>${esc(p.name)}</p>${photoControls()}<div id="photo-preview"></div><div id="matches" role="status"></div><div id="add-profile"></div>
-  <label class="field">Milestone<select id="milestone"><option>Growth update</option><option>New bloom</option><option>Repotted</option><option>Pruned</option><option>End of life</option></select></label>
+  <label class="field">Milestone<select id="milestone"><option>Growth update</option><option>New bloom</option><option>Fertilized</option><option>Repotted</option><option>Pruned</option><option>End of life</option></select></label>
+  <label id="follow-field" hidden>Follow-up date (optional)<input id="follow-date" type="date"></label>
   <label class="field">Note <span class="quiet">(optional)</span><textarea id="update-note" rows="3" maxlength="2000" placeholder="What changed since the last check?"></textarea></label>
   <div class="sheet-actions"><button class="primary" type="submit">Save update</button>${button("detail","Back to pot",plantAttr(p))}</div></form>`);
+  $("#milestone").onchange=()=>{$("#follow-field").hidden=!["Repotted","Fertilized"].includes($("#milestone").value);};
   if(retry && p.photo){
     const form=$("#update-form");form.dataset.reidentify="yes";const save=form.querySelector('[type="submit"]');
     $("#photo-preview").innerHTML=icon(p);save.disabled=true;
@@ -560,6 +607,25 @@ document.addEventListener("click",async ev=>{
   const b=ev.target.closest("[data-action]");if(!b||b.disabled)return;
   const a=b.dataset.action,p=current(b.dataset.pot);
   if(a==="backup"){try{await downloadBackup();}catch(err){fail(err);}return;}
+  if(a==="bulk-open"){bulkPicker();return;}
+  if(a==="bulk-log" || a==="bulk-undo"){
+    b.disabled=true;
+    try{
+      const undo=a==="bulk-undo", batch=undo?b.dataset.batch:id(),at=Date.now();
+      const ids=undo ? (await plants()).filter(p=>p.events.some(e=>e.batch===batch)).map(p=>p.id) :
+        [...$("#bulk-list").querySelectorAll(":checked")].map(el=>el.value);
+      const space=undo?null:$("#bulk-space").value;
+      await changeGroup(ids,p=>{
+        if(undo)return p && {...p,events:p.events.filter(e=>e.batch!==batch)};
+        if(!p || p.ended || (p.spaceId||"")!==space)throw Error("Plant selection changed");
+        return {...p,events:[{id:id(),batch,type:"water",ml:null,at},...p.events]};
+      });
+      await load();broadcast?.postMessage("updated");
+      if(!undo)dialog.close();
+      flash(undo?"Batch watering removed.":`Watering logged for ${ids.length}.`,undo?"":button("bulk-undo","Undo",`data-batch="${batch}"`));
+    }catch(err){fail(err);}finally{b.disabled=false;}
+    return;
+  }
   if(a==="round-start"){startRound();return;}
   if(a==="round-end"){round=null;render();return;}
   if(a==="round-skip" && round){round.skipped.add(b.dataset.pot);render();($("#round-plant")||main.querySelector("button"))?.focus();return;}
@@ -607,6 +673,12 @@ document.addEventListener("click",async ev=>{
   if(a==="event"){const e=p.events.find(x=>x.id===b.dataset.event);if(e)editEvent(p,e);return;}
   b.disabled=true;
   try {
+    if(a==="tomorrow"){
+      await commit(p.id,x=>({...x,deferUntil:calendarDay(1),deferredAt:Date.now()}));flash("Soil check moved to tomorrow.");return;
+    }
+    if(a==="review-follow"){
+      await commit(p.id,x=>({...x,milestones:milestones(x).map(m=>m.followId===b.dataset.follow?{...m,reviewed:true}:m)}));flash("Follow-up reviewed.");return;
+    }
     if(a==="resume"){
       await commit(p.id,x=>x.ended?{...appendUpdate(x,{at:Date.now(),title:"Tracking resumed"}),ended:null}:x);detail(current(p.id));return;
     }
@@ -627,8 +699,8 @@ document.addEventListener("click",async ev=>{
     if(!added)return;
     if(a==="water"){
       const attrs=plantAttr(p)+` data-event="${entry.id}"`;
-      if(dialog.open)body.insertAdjacentHTML("afterbegin",`<div class="callout" role="status">Watering logged. ${button("event","Add amount",attrs,"textbtn")}${button("undo","Undo",attrs,"textbtn")}</div>`);
-      else flash("Watering logged.",button("event","Add amount",attrs)+button("undo","Undo",attrs));
+      if(dialog.open)body.insertAdjacentHTML("afterbegin",`<div class="callout" role="status">Watering logged. ${button("event","Change time or amount",attrs,"textbtn")}${button("undo","Undo",attrs,"textbtn")}</div>`);
+      else flash("Watering logged.",button("event","Change time or amount",attrs)+button("undo","Undo",attrs));
     } else {
       const msg=a==="damp"?"Still damp. Wait and check again tomorrow.":potGuidance(p).water;
       if(dialog.open)body.insertAdjacentHTML("afterbegin",`<div class="callout" role="status">${esc(msg)}</div>`);
@@ -674,6 +746,7 @@ body.addEventListener("submit",async ev=>{
       if(title==="Growth update" && !note && !entry.photo && (!species||species==="other") && !savedMembers(form).length){
         const field=$("#update-note");field.setCustomValidity("Add a note, a new photo, or select a milestone.");field.reportValidity();field.setCustomValidity("");return;
       }
+      if(["Repotted","Fertilized"].includes(title) && $("#follow-date").value){entry.followAt=new Date($("#follow-date").value+"T00:00:00").getTime();entry.followId=id();}
       await commit(form.dataset.pot,p=>{
         const next=appendUpdate(p,entry,species,savedMembers(form));
         if(title==="End of life")next.ended=entry.at;
