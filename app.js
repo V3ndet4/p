@@ -18,6 +18,7 @@ const button = (action,label,attrs="",cls="") => `<button type="button" class="$
 const plantAttr = p => `data-pot="${esc(p.id)}"`;
 const view = () => ["plants","scanner","intelligence","plant-lab","water-lab","guides","activity"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 let pots = [], openPot = null, photo = "", photoJob = 0, timer;
+let round=null;
 let guideQuery="", waterLabPlant="";
 const broadcast = typeof BroadcastChannel === "function" ? new BroadcastChannel("petal-journal-change") : null;
 
@@ -58,12 +59,32 @@ function card(p) {
     ${heartBar(p.health)}<p class="sub">${water ? "Last watered "+relative(water.at)+(water.ml!=null?" · "+water.ml+" mL":"") : "No watering logged yet"}</p>
     <div class="actions">${p.ended?"":button("check-health","Check health",attr)+button("water","Watered",attr)}${button("detail","View pot",attr)}</div></details></div></article>`;
 }
-function overviewTask(p) {
+function overviewTask(p,inRound=false) {
   const attr = plantAttr(p), last = p.events[0], guide = potGuidance(p);
   const ready = last?.type === "ready" && dayStart(last.at) === dayStart(Date.now());
   const actions = ready ? button("water","Watered",attr,"primary")
     : button("damp","Still damp",attr) + button("ready","Ready for water",attr);
-  return `<article class="card"><h2>${esc(p.name)}</h2>${p.spaceName ? `<p class="quiet">${esc(p.spaceName)}</p>` : ""}<strong>${ready ? "Ready for water" : "Check the mix today"}</strong><p>${esc(ready ? guide.water : guide.test)}</p><div class="actions">${actions}</div></article>`;
+  const skip=inRound ? button("round-skip","Skip",attr,"textbtn") : "";
+  return `<article class="card">${inRound ? icon(p) : ""}<h2 ${inRound?'id="round-plant" tabindex="-1"':""}>${esc(p.name)}</h2>${p.spaceName ? `<p class="quiet">${esc(p.spaceName)}</p>` : ""}<strong>${ready ? "Ready for water" : "Check the mix today"}</strong><p>${esc(ready ? guide.water : guide.test)}</p><div class="actions">${actions}${skip}</div></article>`;
+}
+function startRound(){
+  const queue=pots.filter(dueToday).sort((a,b)=>
+    Number(!a.spaceName)-Number(!b.spaceName) ||
+    (a.spaceName||"").localeCompare(b.spaceName||"") || nextCheck(a)-nextCheck(b));
+  round={ids:queue.map(p=>p.id),skipped:new Set()};
+  render();
+  $("#round-plant")?.focus();
+}
+function renderRound(tasks){
+  const due=new Set(tasks.map(p=>p.id));
+  const remaining=round.ids.filter(key=>due.has(key) && !round.skipped.has(key));
+  const p=current(remaining[0]);
+  const heading=p ? "Today�s care round" : "Round complete";
+  const skipped=round.ids.filter(key=>due.has(key) && round.skipped.has(key)).length;
+  main.innerHTML=`<section id="care-round" aria-label="Care round"><h1 class="page-title">${heading}</h1>
+    ${p ? `<p class="quiet">Plant ${round.ids.length-remaining.length+1} of ${round.ids.length}</p>${overviewTask(p,true)}`
+      : `<p role="status">${skipped ? skipped+" skipped and still due." : "All plants in this round have been checked."}</p>`}
+    ${button("round-end",p?"End round":"Back to Overview","","textbtn")}</section>`;
 }
 function guideText(g) {
   const host=g.source ? new URL(g.source).hostname : "";
@@ -202,14 +223,16 @@ main.addEventListener("change",event=>{
 });
 function render() {
   const page=view();
+  if(page!=="overview")round=null;
   document.title = "Petal Journal · "+({overview:"Overview",plants:"My Garden",scanner:"Plant Scanner","water-lab":"Water Lab","plant-lab":"Plant Lab",intelligence:"Intelligence",guides:"Care guides",activity:"Activity"}[page]);
   for (const link of document.querySelectorAll("nav a, .journal-links a")) {
     if (link.hash === "#"+page) link.setAttribute("aria-current","page"); else link.removeAttribute("aria-current");
   }
   if (page === "overview") {
     const tasks = pots.filter(dueToday).sort((a,b)=>nextCheck(a)-nextCheck(b));
+    if(round){renderRound(tasks);return;}
     main.innerHTML = `<h1 class="page-title">Overview</h1><div class="sectionhead"><h2>Today’s care</h2>${button("scan","Scan a plant","","primary")}</div>
-      ${tasks.length ? `<section class="grid">${tasks.map(overviewTask).join("")}</section>` : `<p class="empty">${pots.length ? "No care tasks due today." : "Add your first plant to see its care tasks here."}</p>`}`;
+      ${tasks.length ? `${button("round-start","Start round","","primary")}<section class="grid">${tasks.map(overviewTask).join("")}</section>` : `<p class="empty">${pots.length ? "No care tasks due today." : "Add your first plant to see its care tasks here."}</p>`}`;
   } else if (page === "scanner") {
     main.innerHTML=`<section class="scanner-panel"><div><h1>Plant Scanner</h1><p>Photograph one plant in even light. Include its leaves and any flowers.</p>
       <div class="actions">${button("scan-camera","Take photo","","primary")}${button("scan-file","Choose photo")}</div></div>
@@ -489,6 +512,9 @@ function appendUpdate(p,entry,species,members=[]) {
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest("[data-action]");if(!b||b.disabled)return;
   const a=b.dataset.action,p=current(b.dataset.pot);
+  if(a==="round-start"){startRound();return;}
+  if(a==="round-end"){round=null;render();return;}
+  if(a==="round-skip" && round){round.skipped.add(b.dataset.pot);render();($("#round-plant")||main.querySelector("button"))?.focus();return;}
   if(a==="create-space" || a==="choose-space"){
     const picker=b.closest("#space-picker");
     b.disabled=true;
@@ -541,12 +567,15 @@ document.addEventListener("click",async ev=>{
       if(dialog.open)closeOrDetail(); flash("Watering entry removed.");return;
     }
     if(!["water","ready","damp"].includes(a) || p.ended)return;
+    const activeRound=b.closest("#care-round") ? round : null;
     const entry={id:id(),type:a,at:Date.now(),ml:null};let added=false;
     await commit(p.id,x=>{
+      if(activeRound && (!dueToday(x) || (x.events[0]?.id||null)!==(p.events[0]?.id||null)))return;
       if(x.ended || (x.events[0]?.type===a && Math.abs(entry.at-x.events[0].at)<2500))return;
       added=true;return {...x,events:[entry,...x.events].sort((l,r)=>r.at-l.at)};
     });
     if(dialog.open)detail(current(p.id));
+    if(activeRound && activeRound===round)($("#round-plant")||main.querySelector("button"))?.focus();
     if(!added)return;
     if(a==="water"){
       const attrs=plantAttr(p)+` data-event="${entry.id}"`;
