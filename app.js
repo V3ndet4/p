@@ -1,6 +1,7 @@
 import {mountPreview,examplePreview,savedMembers,potLabel,potGuidance,memberGuide,memberTaxon} from "./pot-matches.js?v=6";
 import {guides, catalog, day, observedDryingDays, nextCheck, latestWater} from "./guides.js?v=4";
-import {plants, change} from "./storage.js";
+import {plants, change, importMissingPlants} from "./storage.js?v=2";
+import {readBackup} from "./backup.js";
 import {heartBar, healthFields, observation} from "./health.js";
 import {milestones, timeline} from "./history.js";
 
@@ -247,7 +248,8 @@ function render() {
   } else if (page === "plants") {
     const due = pots.filter(dueToday).length;
     main.innerHTML = `<div class="garden-heading"><div><h1>My Garden</h1><p>${pots.length} ${pots.length===1?"plant":"plants"}${due ? " · "+due+" due for a soil check" : ""}</p></div>${button("add","Add a plant","","primary")}</div>
-    ${pots.length ? `<section class="garden-grid" aria-label="Plant collection">${[...pots].sort((a,b)=>nextCheck(a)-nextCheck(b)).map(card).join("")}</section>` : `<div class="empty"><div class="icon" aria-hidden="true">✿</div><div><h3>Add your first pot</h3><p class="muted">Each pot gets its own care guide and watering history.</p></div></div>`}`;
+    ${pots.length ? `<section class="garden-grid" aria-label="Plant collection">${[...pots].sort((a,b)=>nextCheck(a)-nextCheck(b)).map(card).join("")}</section>` : `<div class="empty"><div class="icon" aria-hidden="true">✿</div><div><h3>Add your first pot</h3><p class="muted">Each pot gets its own care guide and watering history.</p></div></div>`}
+    <details class="check-fold"><summary>Garden backup</summary><div class="actions">${button("backup","Back up garden")}<label class="button">Restore from file<input id="restore-file" type="file" accept=".json,application/json"></label></div><p id="backup-status" role="status"></p></details>`;
   } else if (page === "guides") {
     main.innerHTML=`<h1 class="page-title">Care guides</h1><p class="section-intro">Light and watering guidance for houseplants and garden flowers.</p><div class="guide-tools"><label for="guide-query">Find a plant<input id="guide-query" type="search" placeholder="Common or scientific name" value="${esc(guideQuery)}" aria-controls="guide-results"></label><span id="guide-count" class="quiet" role="status"></span></div><section id="guide-results" class="grid"></section>`;
     renderGuideResults();
@@ -273,6 +275,51 @@ function savedSpaces(){
     .map(key=>JSON.parse(localStorage.getItem(key))).filter(Boolean)
     .sort((a,b)=>a.name.localeCompare(b.name));
 }
+async function downloadBackup(){
+  const data={format:"petal-journal",version:1,createdAt:new Date().toISOString(),plants:await plants(),spaces:savedSpaces()};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));
+  const link=document.createElement("a");
+  link.href=url;link.download="petal-journal-"+data.createdAt.slice(0,10)+".json";
+  link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+main.addEventListener("change",async e=>{
+  if(e.target.id!=="restore-file")return;
+  const input=e.target,file=input.files[0];
+  if(!file)return;
+  input.value="";input.disabled=true;
+  const status=$("#backup-status");
+  status.textContent="Reading backup...";
+  try{
+    const data=readBackup(await file.text());
+    const existing=new Set((await plants()).map(p=>p.id));
+    if(!input.isConnected)return;
+    const newPlants=data.plants.filter(p=>!existing.has(p.id)).length;
+    const newSpaces=data.spaces.filter(s=>!localStorage.getItem(spacePrefix+s.id)).length;
+    status.textContent="";
+    modal("Restore garden",`<p><strong>${esc(file.name)}</strong></p><p>Plants to add: ${newPlants} of ${data.plants.length}. Growing spaces to add: ${newSpaces} of ${data.spaces.length}.</p>
+      <p>Existing plants and spaces keep their current details and history.</p>
+      <div class="actions">${newPlants || newSpaces ? button("restore-confirm","Add to my garden","","primary") : ""}${button("close",newPlants || newSpaces ? "Cancel" : "Done")}</div>`);
+    const confirm=body.querySelector('[data-action="restore-confirm"]');
+    if(confirm)confirm.onclick=async()=>{
+      confirm.disabled=true;
+      const inserted=[];
+      try{
+        let count;
+        try{
+          for(const space of data.spaces){
+            const key=spacePrefix+space.id;
+            if(localStorage.getItem(key)===null){localStorage.setItem(key,JSON.stringify(space));inserted.push(key);}
+          }
+          count=await importMissingPlants(data.plants);
+        }catch(err){for(const key of inserted)localStorage.removeItem(key);throw err;}
+        await load();broadcast?.postMessage("updated");
+        if(confirm.isConnected)dialog.close();
+        flash(`Restored ${count} plants and ${inserted.length} growing spaces.`);
+      }catch(err){fail(err);confirm.disabled=false;}
+    };
+  }catch{status.textContent="Unable to read this garden backup. Choose a Petal Journal backup JSON file.";}
+  finally{input.disabled=false;}
+});
 function spacePicker(selected="",pot=""){
   const spaces=savedSpaces();
   return `<section id="space-picker" data-selected="${esc(selected)}" data-pot="${esc(pot)}">
@@ -512,6 +559,7 @@ function appendUpdate(p,entry,species,members=[]) {
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest("[data-action]");if(!b||b.disabled)return;
   const a=b.dataset.action,p=current(b.dataset.pot);
+  if(a==="backup"){try{await downloadBackup();}catch(err){fail(err);}return;}
   if(a==="round-start"){startRound();return;}
   if(a==="round-end"){round=null;render();return;}
   if(a==="round-skip" && round){round.skipped.add(b.dataset.pot);render();($("#round-plant")||main.querySelector("button"))?.focus();return;}

@@ -31,3 +31,21 @@ export async function change(id, mutate) {
     tx.onerror = () => reject(tx.error);
   });
 }
+
+// Insert missing plants together. Reading each key inside this transaction
+// also protects edits made in another tab after the restore preview.
+export async function importMissingPlants(records){
+  const db=await opened;
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("pots","readwrite"), store=tx.objectStore("pots");
+    let added=0;
+    for(const record of records){
+      const request=store.getKey(record.id);
+      request.onsuccess=()=>{
+        if(request.result===undefined){store.add(record);added++;}
+      };
+    }
+    tx.oncomplete=()=>resolve(added);
+    tx.onabort=()=>reject(tx.error);
+  });
+}
