@@ -61,9 +61,9 @@ function card(p) {
 function overviewTask(p) {
   const attr = plantAttr(p), last = p.events[0], guide = potGuidance(p);
   const ready = last?.type === "ready" && dayStart(last.at) === dayStart(Date.now());
-  const actions = ready ? button("water","Log watering",attr,"primary")
+  const actions = ready ? button("water","Watered",attr,"primary")
     : button("damp","Still damp",attr) + button("ready","Ready for water",attr);
-  return `<article class="card"><h2>${esc(p.name)}</h2><strong>${esc(status(p))}</strong><p>${esc(ready ? guide.water : guide.test)}</p><div class="actions">${actions}</div></article>`;
+  return `<article class="card"><h2>${esc(p.name)}</h2>${p.spaceName ? `<p class="quiet">${esc(p.spaceName)}</p>` : ""}<strong>${ready ? "Ready for water" : "Check the mix today"}</strong><p>${esc(ready ? guide.water : guide.test)}</p><div class="actions">${actions}</div></article>`;
 }
 function guideText(g) {
   const host=g.source ? new URL(g.source).hostname : "";
@@ -244,6 +244,38 @@ function fail(err) {
   if (dialog.open) { let el=$("#form-error"); if(!el){el=document.createElement("p");el.id="form-error";el.className="err";el.setAttribute("role","alert");body.prepend(el);} el.textContent=msg; }
   else flash(msg);
 }
+const spacePrefix="petal-journal:space:";
+function savedSpaces(){
+  return Object.keys(localStorage).filter(key=>key.startsWith(spacePrefix))
+    .map(key=>JSON.parse(localStorage.getItem(key))).filter(Boolean)
+    .sort((a,b)=>a.name.localeCompare(b.name));
+}
+function spacePicker(selected="",pot=""){
+  const spaces=savedSpaces();
+  return `<section id="space-picker" data-selected="${esc(selected)}" data-pot="${esc(pot)}">
+    <strong>Growing space</strong><div class="actions space-choices">${spaces.map(s=>button("choose-space",esc(s.name),
+      `data-space="${esc(s.id)}" aria-pressed="${s.id===selected}"`,s.id===selected?"primary":"")).join("")}</div>
+    <details class="check-fold"><summary>Add a growing space</summary>
+    <label class="field">Space name<input id="space-name" maxlength="60" placeholder="Kitchen windowsill"></label>
+    <label class="field">Growing location<select id="space-location"><option>Location not recorded</option><option>Indoors</option><option>Outdoors in a pot</option></select></label>
+    <label class="field">Observed light<select id="space-light"><option value="">Not recorded</option>${["Direct sun","Bright indirect light","Partial shade","Low light"].map(x=>`<option>${x}</option>`).join("")}</select></label>
+    ${button("create-space","Save space")}<p class="quiet" role="status" id="space-message"></p></details></section>`;
+}
+async function chooseSpace(space,picker){
+  if(picker.dataset.pot){
+    const key=picker.dataset.pot;
+    await commit(key,p=>{
+      if(p.spaceId===space.id)return p;
+      const entry={at:Date.now(),title:"Growing location changed",note:space.name};
+      return {...p,spaceId:space.id,spaceName:space.name,location:space.location,exposure:space.exposure,milestones:[...milestones(p),entry]};
+    });
+    if(picker.isConnected)detail(current(key));
+  }else{
+    picker.outerHTML=spacePicker(space?.id);
+    $("#place").disabled=Boolean(space);
+    $("#place").value=space?.location || "Location not recorded";
+  }
+}
 function showAdd(scanning=false) {
   openPot=null; photo=""; photoJob++;
   modal(scanning ? "Plant Scanner" : "Add a plant",`<form id="add-form" data-species="other"><p>Photograph one plant in good light. Include its leaves and any flowers for automatic identification.</p>${photoControls()}
@@ -254,7 +286,7 @@ function showAdd(scanning=false) {
   <details class="check-fold"><summary>Rate visible health (optional)</summary>${healthFields()}</details>
   <label class="field">Pot name <span class="quiet">(optional)</span><input id="nickname" maxlength="70" placeholder="e.g. Kitchen orchid"></label>
   <label class="field">Growing location<select id="place"><option>Location not recorded</option><option>Indoors</option><option>Outdoors in a pot</option></select></label></details>
-  <div class="sheet-actions"><button class="primary" type="submit">Save plant</button></div></form>`);
+  ${spacePicker()}<div class="sheet-actions"><button class="primary" type="submit">Save plant</button></div></form>`);
   $("#example-fold").addEventListener("toggle",e=>{if(e.target.open && !$("#example-content").children.length)examplePreview($("#example-content"));});
 }
 
@@ -422,7 +454,7 @@ function detail(p) {
   const care=p.ended ? `<div class="callout"><strong>${esc(status(p))}</strong><div>${button("resume","Resume tracking",attr)}</div></div>` :
     `${button("check-health",p.health?"Update health check":"Check visible health",attr)}<div class="callout"><strong>${esc(status(p))}</strong><div class="actions">${button("water-lab","Check soil",attr)}${button("problem","Report a problem",attr)}</div></div>
      <div class="actions">${button("water","Watered",attr,"primary")}${button("calendar","Calendar reminder",attr)}</div>`;
-  modal(p.name,`<p class="sub">${esc(potLabel(p))} · ${esc(p.location)} ${button("edit-pot","Edit pot",attr,"textbtn")}</p>${icon(p)}${heartBar(p.health)}${care}${twinRecord(p)}
+  modal(p.name,`<p class="sub">${esc(potLabel(p))} · ${esc(p.location)} ${button("edit-pot","Edit pot",attr,"textbtn")}</p>${icon(p)}${heartBar(p.health)}${care}${spacePicker(p.spaceId,p.id)}${twinRecord(p)}
   <div class="actions">${button("update","Add photo or note",attr)}${p.species==="other" && p.photo ? button("retry-id","Identify this photo",attr) : ""}</div>
   <h3>Care guide</h3>${savedCare(p)}<h3>Plant timeline</h3>${summary ? '<p class="quiet">Past 30 days · '+esc(summary)+'</p>' : ""}<div id="timeline">${historyPage(p)}</div>${button("export","Download timeline",attr,"textbtn")}`);
 }
@@ -457,6 +489,28 @@ function appendUpdate(p,entry,species,members=[]) {
 document.addEventListener("click",async ev=>{
   const b=ev.target.closest("[data-action]");if(!b||b.disabled)return;
   const a=b.dataset.action,p=current(b.dataset.pot);
+  if(a==="create-space" || a==="choose-space"){
+    const picker=b.closest("#space-picker");
+    b.disabled=true;
+    try{
+      let space;
+      if(a==="create-space"){
+        const name=$("#space-name").value.trim();
+        if(!name){$("#space-message").textContent="Enter a name for this space.";$("#space-name").focus();return;}
+        if(savedSpaces().some(s=>s.name.toLowerCase()===name.toLowerCase())){
+          $("#space-message").textContent="That space already exists. Select it above.";return;
+        }
+        space={id:id(),name,location:$("#space-location").value,exposure:$("#space-light").value};
+        localStorage.setItem(spacePrefix+space.id,JSON.stringify(space));
+      }else{
+        space=JSON.parse(localStorage.getItem(spacePrefix+b.dataset.space));
+        if(!space)throw new Error("Space unavailable");
+        if(!picker.dataset.pot && picker.dataset.selected===space.id)space=null;
+      }
+      await chooseSpace(space,picker);
+    }catch(err){fail(err);}finally{b.disabled=false;}
+    return;
+  }
   if(a==="close"){dialog.close();return;}
   if(a==="scan-camera" || a==="scan-file"){showAdd(true);$(a==="scan-camera"?"#camera":"#file").click();return;}
   if(a==="add" || a==="scan"){showAdd(a==="scan");return;}
@@ -529,7 +583,8 @@ body.addEventListener("submit",async ev=>{
       const health=readCheck();if(health===false)return;
       const created=Date.now();
       const start={at:created,title:"Tracking started",photo,health,note:members.map(m=>m.name+" ("+m.source+")").join(", ")};
-      const p={id:id(),name:nickname||members.map(m=>m.name).join(" + ")||guides[species].name,members,species,location:$("#place").value,photo,health,created,events:[],milestones:[start]};
+      const space=JSON.parse(localStorage.getItem(spacePrefix+$("#space-picker").dataset.selected));
+      const p={...(space?{spaceId:space.id,spaceName:space.name,exposure:space.exposure}:{}),id:id(),name:nickname||members.map(m=>m.name).join(" + ")||guides[species].name,members,species,location:$("#place").value,photo,health,created,events:[],milestones:[start]};
       await commit(p.id,()=>p);dialog.close();location.hash="overview";flash(p.name+" added.");
     } else if(form.id==="health-form"){
       const health=readCheck(true);if(!health)return;
@@ -555,7 +610,7 @@ body.addEventListener("submit",async ev=>{
         if(p.species!==species)list.push({at:Date.now(),title:"Identification corrected",note:guides[species].name});
         if((p.exposure||"")!==exposure)list.push({at:Date.now(),title:"Light exposure changed",note:exposure||"Not recorded"});
         if(p.location!==location)list.push({at:Date.now(),title:"Growing location changed",note:location});
-        return {...p,...(p.species!==species?{members:[]}:{}),milestones:list,name:name||guides[species].name,species,location,exposure};
+        return {...p,...(p.species!==species?{members:[]}:{}),...(p.location!==location || (p.exposure||"")!==exposure ? {spaceId:"",spaceName:""} : {}),milestones:list,name:name||guides[species].name,species,location,exposure};
       });
       closeOrDetail();
     } else if(form.id==="amount-form"){

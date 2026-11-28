@@ -165,3 +165,7 @@ body { isolation: isolate; }
 header .brand, header nav a { color: var(--ink); }
 header .mark, header nav a[aria-current] { background: var(--pale); color: var(--green); }
 .scanner-panel { background: var(--surface); border-color: var(--line); }
+
+.space-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.space-choices:empty { display: none; }
+.space-choices button { max-width: 100%; overflow-wrap: anywhere; }
